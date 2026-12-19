@@ -1,0 +1,28 @@
+﻿{
+  "head": [20, 0, 230, 230],
+  "eyes": [20, 0, 230, 230],
+  "eyes_tracking": [3, 2],
+  "table": [-73, -65, 386, 386],
+  "keyboard": [38, 35, 235, 235],
+  "mouse": {
+    "rect": [-100, 15, 235, 235],
+    "tracking": [5, 4],
+    "pivot": [183, 185],
+    "click_y": 1,
+    "click_angle": -1
+  },
+  "keyboard_hand": {
+    "rect": [9, 20, 266, 230],
+    "pivot": [211, 169],
+    "angle": 18,
+    "speed": 25,
+    "return_seconds": 0.05
+  },
+  "mouse_hand": {
+    "rect": [2, 0, 266, 230],
+    "tracking": [10, 8],
+    "pivot": [181, 174],
+    "click_y": 1,
+    "click_angle": -1
+  }
+}

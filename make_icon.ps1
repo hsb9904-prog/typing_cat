@@ -1,7 +1,7 @@
 ﻿Add-Type -AssemblyName System.Drawing
 
-$sourcePath = Join-Path $PSScriptRoot 'ICON.png'
-$outputPath = Join-Path $PSScriptRoot 'icon.ico'
+$sourcePath = Join-Path $PSScriptRoot 'assets\icons\app_icon_source.png'
+$outputPath = Join-Path $PSScriptRoot 'assets\icons\icon.ico'
 $source = [System.Drawing.Image]::FromFile($sourcePath)
 $sizes = @(16, 32, 48, 256)
 $images = [System.Collections.Generic.List[byte[]]]::new()
@@ -61,3 +61,5 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($image in $images) { $writer.Write($image) }
 $writer.Dispose(); $stream.Dispose()
 Write-Host "Created BMP-based $outputPath with 16, 32, 48, and 256 pixel entries."
+
+

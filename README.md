@@ -1,7 +1,7 @@
 ﻿# Typing Cat
 
-## Create a single-file Windows executable
+PNG character assets are isolated in `assets/model_<name>/`; app and tray icons live in `assets/icons/`. The tray menu discovers model folders automatically when they contain `head.png`.
 
-Run `build_exe.ps1` from PowerShell in this folder. It installs the build dependencies and creates `dist\TypingCat.exe` with Python, PySide6, pynput, and the character PNG assets bundled into one executable.
+## Build a single-file Windows executable
 
-The target computer does not need Python or separately installed packages. The one-file executable extracts its bundled resources to a temporary folder while running; the user-facing deliverable remains one EXE.
+Run `build_exe.ps1` from PowerShell in this folder. The script bundles Python, PySide6, pynput, all model folders, and the active tray icon into `dist\TypingCat.exe`.
