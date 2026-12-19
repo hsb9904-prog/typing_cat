@@ -1,10 +1,17 @@
 ﻿from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal, Slot
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPixmap, QIcon
+from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QStyle
 from pynput import keyboard, mouse
 import sys
 import time
 import math
+import os
+
+
+def resource_path(filename):
+    """Resolve assets both from source and from a PyInstaller one-file build."""
+    bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(bundle_dir, filename)
 
 class TypingCat(QWidget):
     key_pressed = Signal(str)
@@ -22,13 +29,13 @@ class TypingCat(QWidget):
         self.actions = {"left": 0.0, "right": 0.0}
         self.action_until = {"left": 0.0, "right": 0.0}
         self.active_keys = set()
-        self.head_image = QPixmap("head.png")
-        self.eyes_image = QPixmap("eyes.png")
-        self.keyboard_hand_image = QPixmap("keyboard_hand.png")
-        self.mouse_hand_image = QPixmap("mouse_hand.png")
-        self.table_image = QPixmap("table.png")
-        self.keyboard_image = QPixmap("keyboard.png")
-        self.mouse_image = QPixmap("mouse.png")
+        self.head_image = QPixmap(resource_path("head.png"))
+        self.eyes_image = QPixmap(resource_path("eyes.png"))
+        self.keyboard_hand_image = QPixmap(resource_path("keyboard_hand.png"))
+        self.mouse_hand_image = QPixmap(resource_path("mouse_hand.png"))
+        self.table_image = QPixmap(resource_path("table.png"))
+        self.keyboard_image = QPixmap(resource_path("keyboard.png"))
+        self.mouse_image = QPixmap(resource_path("mouse.png"))
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
         self.mouse_moved.connect(self.update_gaze)
@@ -41,6 +48,18 @@ class TypingCat(QWidget):
         self.mouse_listener = mouse.Listener(on_move=self.on_move, on_click=self.on_click)
         self.keyboard_listener.start()
         self.mouse_listener.start()
+
+        self.tray = QSystemTrayIcon(self)
+        tray_icon = QIcon(resource_path("tray_icon.png"))
+        if tray_icon.isNull():
+            tray_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+        self.tray.setIcon(tray_icon)
+        self.tray.setToolTip("Typing Cat")
+        self.tray_menu = QMenu()
+        self.quit_action = self.tray_menu.addAction("종료")
+        self.quit_action.triggered.connect(self.shutdown)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.show()
 
     def on_key(self, key):
         if key == keyboard.Key.esc:
@@ -85,6 +104,7 @@ class TypingCat(QWidget):
         self.timer.stop()
         self.keyboard_listener.stop()
         self.mouse_listener.stop()
+        self.tray.hide()
         self.close()
         QApplication.instance().quit()
 
@@ -143,8 +163,6 @@ class TypingCat(QWidget):
                                 arm_rect.width(), arm_rect.height())
             if not self.mouse_hand_image.isNull():
                 p.drawPixmap(mouse_rect, self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
-            p.setPen(QPen(QColor("white")))
-            p.drawText(94, 179, "Typing Cat")
         finally:
             p.end()
     def draw_keyboard(self, p):

@@ -1,10 +1,7 @@
-﻿# Typing Cat — Stage 1
+﻿# Typing Cat
 
-Windows desktop pet prototype using PySide6 for a transparent, always-on-top window and pynput for global keyboard and mouse input. Any key press animates the left paw; mouse clicks animate the right paw. Escape is intentionally not wired to quit in this version.
+## Create a single-file Windows executable
 
-## Setup
+Run `build_exe.ps1` from PowerShell in this folder. It installs the build dependencies and creates `dist\TypingCat.exe` with Python, PySide6, pynput, and the character PNG assets bundled into one executable.
 
-```powershell
-py -3.15 -m pip install -r requirements.txt
-py -3.15 main.py
-```
+The target computer does not need Python or separately installed packages. The one-file executable extracts its bundled resources to a temporary folder while running; the user-facing deliverable remains one EXE.
