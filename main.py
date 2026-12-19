@@ -16,15 +16,19 @@ class TypingCat(QWidget):
         self.setWindowTitle("Typing Cat - Stage 1")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.resize(270, 310)
-        self.move(QApplication.primaryScreen().availableGeometry().width() - 290,
+        self.resize(390, 310)
+        self.move(QApplication.primaryScreen().availableGeometry().width() - 410,
                   QApplication.primaryScreen().availableGeometry().height() - 340)
         self.actions = {"left": 0.0, "right": 0.0}
+        self.action_until = {"left": 0.0, "right": 0.0}
         self.active_keys = set()
         self.head_image = QPixmap("head.png")
         self.eyes_image = QPixmap("eyes.png")
         self.keyboard_hand_image = QPixmap("keyboard_hand.png")
         self.mouse_hand_image = QPixmap("mouse_hand.png")
+        self.table_image = QPixmap("table.png")
+        self.keyboard_image = QPixmap("keyboard.png")
+        self.mouse_image = QPixmap("mouse.png")
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
         self.mouse_moved.connect(self.update_gaze)
@@ -50,7 +54,10 @@ class TypingCat(QWidget):
             self.shutdown()
             return
         self.active_keys.add(label)
-        self.actions["right"] = time.monotonic()
+        now = time.monotonic()
+        if now >= self.action_until["right"]:
+            self.actions["right"] = now
+        self.action_until["right"] = max(self.action_until["right"], now + 0.10)
         QTimer.singleShot(180, lambda key=label: self.active_keys.discard(key))
 
     def on_click(self, x, y, button, pressed):
@@ -69,7 +76,10 @@ class TypingCat(QWidget):
 
     @Slot()
     def register_click(self):
-        self.actions["left"] = time.monotonic()
+        now = time.monotonic()
+        if now >= self.action_until["left"]:
+            self.actions["left"] = now
+        self.action_until["left"] = max(self.action_until["left"], now + 0.18)
 
     def shutdown(self):
         self.timer.stop()
@@ -82,6 +92,9 @@ class TypingCat(QWidget):
         p = QPainter(self)
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            # Widen the drawable area to the left while preserving every layer's
+            # existing screen position.
+            p.translate(120, 0)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
             outline = QPen(QColor("#3b2b24"), 3)
             # Both source PNGs share a 512x512 canvas; keeping the same target
@@ -94,28 +107,42 @@ class TypingCat(QWidget):
                                   image_rect.y() + self.gaze.y() * 2,
                                   image_rect.width(), image_rect.height())
                 p.drawPixmap(eye_rect, self.eyes_image, QRectF(self.eyes_image.rect()))
-            self.draw_keyboard(p)
+            # Layer order: head, eyes, table, mouse prop, then hands.
+            table_rect = QRectF(-73, -65, 386, 386)
+            if not self.table_image.isNull():
+                p.drawPixmap(table_rect, self.table_image, QRectF(self.table_image.rect()))
+            device_rect = QRectF(20, 35, 235, 235)
+            if not self.keyboard_image.isNull():
+                keyboard_rect = QRectF(device_rect.x() + 18, device_rect.y(),
+                                      device_rect.width(), device_rect.height())
+                p.drawPixmap(keyboard_rect, self.keyboard_image, QRectF(self.keyboard_image.rect()))
+            if not self.mouse_image.isNull():
+                mouse_asset_rect = QRectF(device_rect.x() - 120 + self.gaze.x() * 5,
+                                          device_rect.y() - 20 + self.gaze.y() * 4,
+                                          device_rect.width(), device_rect.height())
+                p.drawPixmap(mouse_asset_rect, self.mouse_image, QRectF(self.mouse_image.rect()))
             now = time.monotonic()
-            arm_rect = QRectF(20, 0, 230, 230)
+            arm_rect = QRectF(2, 0, 266, 230)
             key_elapsed = now - self.actions["right"]
-            key_lift = 10 * abs(math.sin(key_elapsed * 18)) if key_elapsed < 0.55 else 0
-            key_rect = QRectF(arm_rect.x(), arm_rect.y() - key_lift,
-                              arm_rect.width(), arm_rect.height())
             if not self.keyboard_hand_image.isNull():
+                # Lower the resting keyboard paw and rotate around its wrist on key presses.
+                remaining = self.action_until["right"] - now
+                return_blend = max(0.0, min(1.0, remaining / 0.05))
+                angle = 18 * math.sin(key_elapsed * 25) * return_blend if remaining > 0 else 0
+                pivot_x, pivot_y = 211, 169
+                p.save()
+                p.translate(pivot_x, pivot_y)
+                p.rotate(angle)
+                key_rect = QRectF(arm_rect.x() + 7 - pivot_x,
+                                  arm_rect.y() + 20 - pivot_y,
+                                  arm_rect.width(), arm_rect.height())
                 p.drawPixmap(key_rect, self.keyboard_hand_image, QRectF(self.keyboard_hand_image.rect()))
+                p.restore()
             mouse_rect = QRectF(arm_rect.x() + self.gaze.x() * 10,
                                 arm_rect.y() + self.gaze.y() * 8,
                                 arm_rect.width(), arm_rect.height())
             if not self.mouse_hand_image.isNull():
                 p.drawPixmap(mouse_rect, self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
-            # Default mouse prop sits directly below the screen-left hand.
-            p.setPen(QPen(QColor("#342d2a"), 1.5))
-            p.setBrush(QColor("#d9dde3"))
-            mouse_x = int(75 + self.gaze.x() * 10)
-            mouse_y = int(213 + self.gaze.y() * 8)
-            p.drawRoundedRect(mouse_x, mouse_y, 19, 28, 9, 9)
-            p.setPen(QPen(QColor("#7d858e"), 1))
-            p.drawLine(mouse_x + 9, mouse_y + 2, mouse_x + 9, mouse_y + 11)
             p.setPen(QPen(QColor("white")))
             p.drawText(94, 179, "Typing Cat")
         finally:
