@@ -1,6 +1,9 @@
 ﻿from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPixmap, QIcon, QActionGroup
-from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QStyle
+from PySide6.QtWidgets import (QApplication, QWidget, QSystemTrayIcon, QMenu, QStyle,
+                               QDialog, QHBoxLayout, QVBoxLayout, QFormLayout,
+                               QComboBox, QDoubleSpinBox, QLabel, QSplitter,
+                               QPushButton, QMessageBox)
 from pynput import keyboard, mouse
 import sys
 import time
@@ -13,6 +16,147 @@ def assets_path(*parts):
     """Resolve assets both from source and from a PyInstaller one-file build."""
     bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(bundle_dir, "assets", *parts)
+
+def writable_assets_path(*parts):
+    root = os.path.dirname(os.path.abspath(__file__))
+    if os.path.isdir(os.path.join(root, "assets")):
+        return os.path.join(root, "assets", *parts)
+    return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "TypingCat", "assets", *parts)
+
+class LayoutCanvas(QWidget):
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor=editor
+        self.setMinimumSize(600,420)
+        self.setMouseTracking(True)
+    def paintEvent(self,event): self.editor.paint_canvas(event)
+    def mousePressEvent(self,event): self.editor.mouse_press(event)
+    def mouseMoveEvent(self,event): self.editor.mouse_move(event)
+    def mouseReleaseEvent(self,event): self.editor.drag=False
+
+class LayoutEditor(QDialog):
+    LAYERS = ["head", "eyes", "table", "keyboard", "mouse", "keyboard_hand", "mouse_hand"]
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.data = {}
+        self.loaded_model = None
+        self.pivot_drag = False
+        self.setWindowTitle("Typing Cat - 레이아웃 편집기")
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        self.resize(1050, 760)
+        root = QVBoxLayout(self)
+        top = QHBoxLayout(); top.addWidget(QLabel("모델")); self.models = QComboBox(); self.models.addItems(app.models); top.addWidget(self.models)
+        top.addWidget(QLabel("레이어")); self.layers = QComboBox(); self.layers.addItems(self.LAYERS); top.addWidget(self.layers); root.addLayout(top)
+        self.canvas = LayoutCanvas(self); root.addWidget(self.canvas)
+        self.drag = False; self.resize_drag = False
+        form = QFormLayout(); self.fields=[]
+        for label in ("X", "Y", "너비", "높이"):
+            s=QDoubleSpinBox(); s.setRange(-2000,2000); s.setDecimals(1); s.setSingleStep(.5); s.valueChanged.connect(self.fields_changed); self.fields.append(s); form.addRow(label,s)
+        root.addLayout(form)
+        self.pivot_box=QWidget()
+        pivot_layout=QVBoxLayout(self.pivot_box); pivot_layout.setContentsMargins(0,0,0,0)
+        pivot_layout.addWidget(QLabel("회전축 (Pivot)"))
+        pivot_form=QFormLayout(); self.pivot_fields=[]
+        for label in ("Pivot X", "Pivot Y"):
+            s=QDoubleSpinBox(); s.setRange(-2000,2000); s.setDecimals(1); s.setSingleStep(.5); s.valueChanged.connect(self.pivot_changed); self.pivot_fields.append(s); pivot_form.addRow(label,s)
+        pivot_layout.addLayout(pivot_form)
+        root.addWidget(self.pivot_box)
+        save=QPushButton("저장"); save.clicked.connect(self.save); root.addWidget(save)
+        self.models.currentTextChanged.connect(self.model_changed)
+        self.layers.currentTextChanged.connect(self.layer_changed)
+        initial_model = app.current_model if app.current_model in app.models else app.models[0]
+        self.models.setCurrentText(initial_model)
+        self.model_changed(initial_model)
+    def model_changed(self, name):
+        name = str(name)
+        if not name:
+            return
+        if self.models.currentText() != name:
+            self.models.blockSignals(True)
+            self.models.setCurrentText(name)
+            self.models.blockSignals(False)
+        try:
+            with open(assets_path(name,"layout.json"),encoding="utf-8-sig") as f: data=json.load(f)
+            if not isinstance(data,dict): raise ValueError("layout.json 최상위 값이 객체가 아닙니다.")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self,"모델 레이아웃을 열 수 없음",f"{name}의 layout.json을 읽지 못했습니다.\n{exc}")
+            if self.loaded_model and self.loaded_model!=name:
+                self.models.blockSignals(True); self.models.setCurrentText(self.loaded_model); self.models.blockSignals(False)
+            return
+        self.data=data; self.loaded_model=name
+        self.layer_changed(self.layers.currentText())
+    def rect(self):
+        v=self.data.get(self.layers.currentText())
+        if v is None: return [0,0,0,0]
+        return v["rect"] if isinstance(v,dict) else v
+    def layer_changed(self, key):
+        key = str(key)
+        if key not in self.data:
+            self.pivot_box.setVisible(False); self.canvas.update(); return
+        for s,v in zip(self.fields,self.rect()): s.blockSignals(True); s.setValue(v); s.blockSignals(False)
+        config=self.data[key]; has_pivot=isinstance(config,dict) and "pivot" in config
+        self.pivot_box.setVisible(has_pivot)
+        if has_pivot:
+            for s,v in zip(self.pivot_fields,config["pivot"]):s.blockSignals(True);s.setValue(v);s.blockSignals(False)
+        self.canvas.update()
+    def fields_changed(self, _):
+        key=self.layers.currentText()
+        if key not in self.data:return
+        values=[round(s.value()*2)/2 for s in self.fields]; v=self.data[key]
+        if isinstance(v,dict):v["rect"]=values
+        else:self.data[key]=values
+        self.canvas.update()
+    def pivot_changed(self, _):
+        key=self.layers.currentText(); config=self.data.get(key,{})
+        if isinstance(config,dict) and "pivot" in config:
+            config["pivot"]=[round(s.value()*2)/2 for s in self.pivot_fields]
+            self.canvas.update()
+    def paint_canvas(self,event):
+        p=QPainter(self.canvas)
+        try: self._paint_canvas(p)
+        finally: p.end()
+    def _paint_canvas(self,p):
+        p.fillRect(self.canvas.rect(),QColor("#f5eee7")); p.translate(self.canvas.width()/2-120,35)
+        order=self.LAYERS
+        for key in order:
+            pix=QPixmap(assets_path(self.models.currentText(),key+".png")); v=self.data.get(key)
+            if not pix.isNull() and v:
+                r=v["rect"] if isinstance(v,dict) else v; p.drawPixmap(QRectF(*r),pix,QRectF(pix.rect()))
+        key=self.layers.currentText(); config=self.data.get(key,{})
+        if isinstance(config,dict) and "pivot" in config:
+            x,y=config["pivot"]; p.setPen(QPen(QColor("#1677d2"),2)); p.drawLine(int(x-9),int(y),int(x+9),int(y)); p.drawLine(int(x),int(y-9),int(x),int(y+9)); p.drawEllipse(QPointF(x,y),4,4)
+        r=QRectF(*self.rect()); p.setPen(QPen(QColor("#e24f36"),2)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawRect(r); p.fillRect(QRectF(r.right()-7,r.bottom()-7,14,14),QColor("#e24f36"))
+    def mouse_press(self,e):
+        key=self.layers.currentText()
+        if key not in self.data:return
+        config=self.data.get(key,{})
+        origin=QPointF(self.canvas.width()/2-120,35)
+        self.pivot_drag=isinstance(config,dict) and "pivot" in config and (e.position()-origin-QPointF(*config["pivot"])).manhattanLength()<12
+        self.drag=True
+        self.resize_drag=not self.pivot_drag and QRectF(self.rect()[0]+origin.x()+self.rect()[2]-14,self.rect()[1]+origin.y()+self.rect()[3]-14,28,28).contains(e.position())
+        self.start=e.position(); self.start_values=list(config["pivot"] if self.pivot_drag else self.rect())
+    def mouse_move(self,e):
+        if not self.drag or self.layers.currentText() not in self.data:return
+        d=e.position()-self.start; vals=self.start_values[:]
+        if self.pivot_drag:
+            vals[0]+=d.x(); vals[1]+=d.y()
+            for s,v in zip(self.pivot_fields,vals):s.blockSignals(True);s.setValue(round(v*2)/2);s.blockSignals(False)
+            self.pivot_changed(0); self.start=e.position(); self.start_values=list(self.data[self.layers.currentText()]["pivot"]); return
+        if self.resize_drag: vals[2]=max(1,vals[2]+d.x()); vals[3]=max(1,vals[3]+d.y())
+        else: vals[0]+=d.x(); vals[1]+=d.y()
+        for s,v in zip(self.fields,vals):s.blockSignals(True);s.setValue(round(v*2)/2);s.blockSignals(False)
+        self.fields_changed(0)
+    def save(self):
+        name=self.models.currentText(); path=writable_assets_path(name,"layout.json"); os.makedirs(os.path.dirname(path),exist_ok=True)
+        with open(path,"w",encoding="utf-8") as f:json.dump(self.data,f,ensure_ascii=False,indent=2);f.write("\n")
+        if name==self.app.current_model:self.app.reload_model()
+
+    def closeEvent(self, event):
+        # Closing the editor should hide it; the tray menu can reopen the same window.
+        event.ignore()
+        self.hide()
 
 class TypingCat(QWidget):
     key_pressed = Signal(str)
@@ -66,6 +210,9 @@ class TypingCat(QWidget):
         self.tray_menu.addSeparator()
         self.reload_action = self.tray_menu.addAction("새로고침")
         self.reload_action.triggered.connect(self.reload_model)
+        self.editor_action = self.tray_menu.addAction("편집기 열기")
+        self.editor_action.triggered.connect(self.open_editor)
+        self.editor = None
         self.quit_action = self.tray_menu.addAction("종료")
         self.quit_action.triggered.connect(self.shutdown)
         self.tray.setContextMenu(self.tray_menu)
@@ -106,6 +253,16 @@ class TypingCat(QWidget):
     def reload_model(self):
         self.load_model(self.current_model)
         self.update()
+
+    def open_editor(self):
+        if self.editor is not None and not self.editor.isVisible():
+            self.editor.deleteLater()
+            self.editor = None
+        if self.editor is None:
+            self.editor = LayoutEditor(self)
+        self.editor.show()
+        self.editor.raise_()
+        self.editor.activateWindow()
 
     def on_key(self, key):
         label = key.char.upper() if isinstance(key, keyboard.KeyCode) and key.char else getattr(key, "name", "").upper()
@@ -267,7 +424,7 @@ class TypingCat(QWidget):
         super().closeEvent(event)
 
 app = QApplication(sys.argv)
-app.setQuitOnLastWindowClosed(True)
+app.setQuitOnLastWindowClosed(False)
 cat = TypingCat()
 cat.show()
 try:
