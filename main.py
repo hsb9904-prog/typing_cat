@@ -62,9 +62,6 @@ class TypingCat(QWidget):
         self.tray.show()
 
     def on_key(self, key):
-        if key == keyboard.Key.esc:
-            self.key_pressed.emit("__QUIT__")
-            return
         label = key.char.upper() if isinstance(key, keyboard.KeyCode) and key.char else getattr(key, "name", "").upper()
         self.key_pressed.emit(label)
 
@@ -96,9 +93,8 @@ class TypingCat(QWidget):
     @Slot()
     def register_click(self):
         now = time.monotonic()
-        if now >= self.action_until["left"]:
-            self.actions["left"] = now
-        self.action_until["left"] = max(self.action_until["left"], now + 0.18)
+        self.actions["left"] = now
+        self.action_until["left"] = now + 0.18
 
     def shutdown(self):
         self.timer.stop()
@@ -131,6 +127,10 @@ class TypingCat(QWidget):
             table_rect = QRectF(-73, -65, 386, 386)
             if not self.table_image.isNull():
                 p.drawPixmap(table_rect, self.table_image, QRectF(self.table_image.rect()))
+            now = time.monotonic()
+            click_elapsed = now - self.actions["left"]
+            click_progress = max(0.0, min(1.0, click_elapsed / 0.18))
+            click_press = math.sin(math.pi * click_progress) if now < self.action_until["left"] else 0.0
             device_rect = QRectF(20, 35, 235, 235)
             if not self.keyboard_image.isNull():
                 keyboard_rect = QRectF(device_rect.x() + 18, device_rect.y(),
@@ -138,10 +138,16 @@ class TypingCat(QWidget):
                 p.drawPixmap(keyboard_rect, self.keyboard_image, QRectF(self.keyboard_image.rect()))
             if not self.mouse_image.isNull():
                 mouse_asset_rect = QRectF(device_rect.x() - 120 + self.gaze.x() * 5,
-                                          device_rect.y() - 20 + self.gaze.y() * 4,
+                                          device_rect.y() - 20 + self.gaze.y() * 4 + click_press * 1,
                                           device_rect.width(), device_rect.height())
-                p.drawPixmap(mouse_asset_rect, self.mouse_image, QRectF(self.mouse_image.rect()))
-            now = time.monotonic()
+                p.save()
+                p.translate(183, 185)
+                p.rotate(-1 * click_press)
+                p.drawPixmap(QRectF(mouse_asset_rect.x() - 183,
+                                    mouse_asset_rect.y() - 185,
+                                    mouse_asset_rect.width(), mouse_asset_rect.height()),
+                             self.mouse_image, QRectF(self.mouse_image.rect()))
+                p.restore()
             arm_rect = QRectF(2, 0, 266, 230)
             key_elapsed = now - self.actions["right"]
             if not self.keyboard_hand_image.isNull():
@@ -159,10 +165,19 @@ class TypingCat(QWidget):
                 p.drawPixmap(key_rect, self.keyboard_hand_image, QRectF(self.keyboard_hand_image.rect()))
                 p.restore()
             mouse_rect = QRectF(arm_rect.x() + self.gaze.x() * 10,
-                                arm_rect.y() + self.gaze.y() * 8,
+                                arm_rect.y() + self.gaze.y() * 8 + click_press * 1,
                                 arm_rect.width(), arm_rect.height())
             if not self.mouse_hand_image.isNull():
-                p.drawPixmap(mouse_rect, self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
+                p.save()
+                p.translate(181, 174)
+                # The hand artwork sits left of this pivot, so a negative
+                # rotation makes the hand dip down instead of lifting up.
+                p.rotate(-1 * click_press)
+                p.drawPixmap(QRectF(mouse_rect.x() - 181,
+                                    mouse_rect.y() - 174,
+                                    mouse_rect.width(), mouse_rect.height()),
+                             self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
+                p.restore()
         finally:
             p.end()
     def draw_keyboard(self, p):
