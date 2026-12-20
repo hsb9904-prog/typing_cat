@@ -179,6 +179,7 @@ class TypingCat(QWidget):
         self.load_model(self.current_model)
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
+        self.eye_tracking_enabled = True
         self.mouse_moved.connect(self.update_gaze)
         self.mouse_clicked.connect(self.register_click)
         self.key_pressed.connect(self.register_key)
@@ -208,6 +209,10 @@ class TypingCat(QWidget):
             self.model_group.addAction(action)
             action.triggered.connect(lambda checked=False, name=model_name: self.set_model(name))
         self.tray_menu.addSeparator()
+        self.eye_tracking_action = self.tray_menu.addAction("아이트래킹 켜짐")
+        self.eye_tracking_action.setCheckable(True)
+        self.eye_tracking_action.setChecked(True)
+        self.eye_tracking_action.toggled.connect(self.set_eye_tracking)
         self.reload_action = self.tray_menu.addAction("새로고침")
         self.reload_action.triggered.connect(self.reload_model)
         self.editor_action = self.tray_menu.addAction("편집기 열기")
@@ -252,6 +257,11 @@ class TypingCat(QWidget):
 
     def reload_model(self):
         self.load_model(self.current_model)
+        self.update()
+
+    def set_eye_tracking(self, enabled):
+        self.eye_tracking_enabled = enabled
+        self.eye_tracking_action.setText("아이트래킹 켜짐" if enabled else "아이트래킹 꺼짐")
         self.update()
 
     def open_editor(self):
@@ -315,6 +325,7 @@ class TypingCat(QWidget):
             # existing screen position.
             p.translate(120, 0)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
+            eye_gaze = self.gaze if self.eye_tracking_enabled else QPointF(0, 0)
             outline = QPen(QColor("#3b2b24"), 3)
             # Both source PNGs share a 512x512 canvas; keeping the same target
             # rectangle preserves their alignment and transparent edges.
@@ -324,8 +335,8 @@ class TypingCat(QWidget):
             if not self.eyes_image.isNull():
                 eye_base = self.layout["eyes"]
                 eye_track = self.layout["eyes_tracking"]
-                eye_rect = QRectF(eye_base[0] + self.gaze.x() * eye_track[0],
-                                  eye_base[1] + self.gaze.y() * eye_track[1],
+                eye_rect = QRectF(eye_base[0] + eye_gaze.x() * eye_track[0],
+                                  eye_base[1] + eye_gaze.y() * eye_track[1],
                                   eye_base[2], eye_base[3])
                 p.drawPixmap(eye_rect, self.eyes_image, QRectF(self.eyes_image.rect()))
             # Layer order: head, eyes, table, mouse prop, then hands.
