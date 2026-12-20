@@ -251,6 +251,7 @@ class TypingCat(QWidget):
         self.models = self.find_models()
         self.current_model = "model_01" if "model_01" in self.models else self.models[0]
         self.load_model(self.current_model)
+        self.last_key_input = time.monotonic()
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
         self.eye_tracking_enabled = True
@@ -327,6 +328,8 @@ class TypingCat(QWidget):
         self.table_image = image("table.png")
         self.keyboard_image = image("keyboard.png")
         self.mouse_image = image("mouse.png")
+        self.head_idle_image = image("head_idle.png")
+        self.eyes_idle_image = image("eyes_idle.png")
 
     def set_model(self, model_name):
         if model_name not in self.models or model_name == self.current_model:
@@ -372,6 +375,7 @@ class TypingCat(QWidget):
             self.shutdown()
             return
         self.active_keys.add(label)
+        self.last_key_input = time.monotonic()
         now = time.monotonic()
         if now >= self.action_until["right"]:
             self.actions["right"] = now
@@ -380,10 +384,18 @@ class TypingCat(QWidget):
 
     def on_click(self, x, y, button, pressed):
         if pressed:
+            self.mouse_clicked_activity()
             self.mouse_clicked.emit()
 
     def on_move(self, x, y):
+        self.mouse_moved_activity()
         self.mouse_moved.emit(x, y)
+
+    def mouse_clicked_activity(self):
+        self.last_key_input = time.monotonic()
+
+    def mouse_moved_activity(self):
+        self.last_key_input = time.monotonic()
 
     @Slot(int, int)
     def update_gaze(self, x, y):
@@ -416,19 +428,22 @@ class TypingCat(QWidget):
             p.translate(120-capture_x, -capture_y)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
             eye_gaze = self.gaze if self.eye_tracking_enabled else QPointF(0, 0)
+            idle = time.monotonic() - self.last_key_input >= 60
+            head_image = self.head_idle_image if idle and not self.head_idle_image.isNull() else self.head_image
+            eyes_image = self.eyes_idle_image if idle and not self.eyes_idle_image.isNull() else self.eyes_image
             outline = QPen(QColor("#3b2b24"), 3)
             # Both source PNGs share a 512x512 canvas; keeping the same target
             # rectangle preserves their alignment and transparent edges.
             image_rect = QRectF(*self.layout["head"])
-            if not self.head_image.isNull():
-                p.drawPixmap(image_rect, self.head_image, QRectF(self.head_image.rect()))
-            if not self.eyes_image.isNull():
+            if not head_image.isNull():
+                p.drawPixmap(image_rect, head_image, QRectF(head_image.rect()))
+            if not eyes_image.isNull():
                 eye_base = self.layout["eyes"]
                 eye_track = self.layout["eyes_tracking"]
                 eye_rect = QRectF(eye_base[0] + eye_gaze.x() * eye_track[0],
                                   eye_base[1] + eye_gaze.y() * eye_track[1],
                                   eye_base[2], eye_base[3])
-                p.drawPixmap(eye_rect, self.eyes_image, QRectF(self.eyes_image.rect()))
+                p.drawPixmap(eye_rect, eyes_image, QRectF(eyes_image.rect()))
             # Layer order: head, eyes, table, mouse prop, then hands.
             table_rect = QRectF(*self.layout["table"])
             if not self.table_image.isNull():
