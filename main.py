@@ -233,6 +233,7 @@ class LayoutEditor(QDialog):
         self.hide()
 
 class TypingCat(QWidget):
+    LAYERS_FOR_RENDER = ["head", "eyes", "table", "keyboard", "mouse", "keyboard_hand", "mouse_hand"]
     key_pressed = Signal(str)
     mouse_moved = Signal(int, int)
     mouse_clicked = Signal()
@@ -252,6 +253,7 @@ class TypingCat(QWidget):
         self.current_model = "model_01" if "model_01" in self.models else self.models[0]
         self.load_model(self.current_model)
         self.last_key_input = time.monotonic()
+        self.blink_epoch = self.last_key_input
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
         self.eye_tracking_enabled = True
@@ -330,6 +332,7 @@ class TypingCat(QWidget):
         self.mouse_image = image("mouse.png")
         self.head_idle_image = image("head_idle.png")
         self.eyes_idle_image = image("eyes_idle.png")
+        self.blink_image = image("blink.png")
 
     def set_model(self, model_name):
         if model_name not in self.models or model_name == self.current_model:
@@ -428,9 +431,26 @@ class TypingCat(QWidget):
             p.translate(120-capture_x, -capture_y)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
             eye_gaze = self.gaze if self.eye_tracking_enabled else QPointF(0, 0)
-            idle = time.monotonic() - self.last_key_input >= 10
+            idle = time.monotonic() - self.last_key_input >= 60
             head_image = self.head_idle_image if idle and not self.head_idle_image.isNull() else self.head_image
             eyes_image = self.eyes_idle_image if idle and not self.eyes_idle_image.isNull() else self.eyes_image
+            blink_phase = (time.monotonic() - self.blink_epoch) % 8.0
+            if not idle and blink_phase < 0.16 and not self.blink_image.isNull():
+                eyes_image = self.blink_image
+            accessory_names=self.find_accessories(self.current_model)
+            saved_order=self.layout.get("layer_order",self.LAYERS_FOR_RENDER + accessory_names)
+            core_order=self.LAYERS_FOR_RENDER
+            accessory_names.sort(key=lambda name:saved_order.index(name) if name in saved_order else len(saved_order))
+            back_accessories=[a for a in accessory_names if a in saved_order and saved_order.index(a)<min((saved_order.index(k) for k in core_order if k in saved_order),default=len(saved_order))]
+            front_accessories=[a for a in accessory_names if a not in back_accessories]
+            def draw_accessories(names):
+                for accessory in names:
+                    config=self.layout.get(accessory,[0,0,230,230])
+                    rect=config.get("rect") if isinstance(config,dict) else config
+                    image=QPixmap(assets_path(self.current_model,accessory+".png"))
+                    if image.isNull():image=QPixmap(writable_assets_path(self.current_model,accessory+".png"))
+                    if not image.isNull() and rect: p.drawPixmap(QRectF(*rect),image,QRectF(image.rect()))
+            draw_accessories(back_accessories)
             outline = QPen(QColor("#3b2b24"), 3)
             # Both source PNGs share a 512x512 canvas; keeping the same target
             # rectangle preserves their alignment and transparent edges.
@@ -505,16 +525,7 @@ class TypingCat(QWidget):
                                     mouse_rect.width(), mouse_rect.height()),
                              self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
                 p.restore()
-            # Accessories are optional PNG layers named accessory_1.png, accessory_2.png, etc.
-            accessory_names=self.find_accessories(self.current_model)
-            saved_order=self.layout.get("layer_order",[])
-            accessory_names.sort(key=lambda name:saved_order.index(name) if name in saved_order else len(saved_order)+int(name.split("_")[1]))
-            for accessory in accessory_names:
-                config=self.layout.get(accessory,[0,0,230,230])
-                rect=config["rect"] if isinstance(config,dict) else config
-                image=QPixmap(assets_path(self.current_model,accessory+".png"))
-                if image.isNull():image=QPixmap(writable_assets_path(self.current_model,accessory+".png"))
-                if not image.isNull():p.drawPixmap(QRectF(*rect),image,QRectF(image.rect()))
+            draw_accessories(front_accessories)
         finally:
             p.end()
     def draw_keyboard(self, p):
