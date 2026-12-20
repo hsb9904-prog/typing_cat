@@ -13,12 +13,33 @@ import json
 import re
 
 
+def settings_path():
+    root=os.environ.get("APPDATA",os.path.expanduser("~"))
+    folder=os.path.join(root,"TypingCat")
+    os.makedirs(folder,exist_ok=True)
+    return os.path.join(folder,"settings.json")
+
+def read_settings():
+    try:
+        with open(settings_path(),encoding="utf-8") as f:return json.load(f)
+    except (OSError,ValueError):return {}
+
+def write_settings(settings):
+    with open(settings_path(),"w",encoding="utf-8") as f:json.dump(settings,f,ensure_ascii=False,indent=2)
+
+
 def assets_path(*parts):
-    """Resolve assets both from source and from a PyInstaller one-file build."""
+    """Resolve editable assets beside the executable, then bundled/source assets."""
+    if getattr(sys, "frozen", False):
+        executable_assets = os.path.join(os.path.dirname(sys.executable), "assets")
+        if os.path.isdir(executable_assets):
+            return os.path.join(executable_assets, *parts)
     bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(bundle_dir, "assets", *parts)
 
 def writable_assets_path(*parts):
+    if getattr(sys, "frozen", False):
+        return os.path.join(os.path.dirname(sys.executable), "assets", *parts)
     root = os.path.dirname(os.path.abspath(__file__))
     if os.path.isdir(os.path.join(root, "assets")):
         return os.path.join(root, "assets", *parts)
@@ -250,13 +271,15 @@ class TypingCat(QWidget):
         self.action_until = {"left": 0.0, "right": 0.0}
         self.active_keys = set()
         self.models = self.find_models()
-        self.current_model = "model_01" if "model_01" in self.models else self.models[0]
+        self.settings=read_settings()
+        self.eye_tracking_enabled=bool(self.settings.get("eye_tracking",True))
+        saved_model=self.settings.get("last_model")
+        self.current_model=saved_model if saved_model in self.models else ("model_01" if "model_01" in self.models else self.models[0])
         self.load_model(self.current_model)
         self.last_key_input = time.monotonic()
         self.blink_epoch = self.last_key_input
         self.target_gaze = QPointF(0, 0)
         self.gaze = QPointF(0, 0)
-        self.eye_tracking_enabled = True
         self.mouse_moved.connect(self.update_gaze)
         self.mouse_clicked.connect(self.register_click)
         self.key_pressed.connect(self.register_key)
@@ -286,9 +309,14 @@ class TypingCat(QWidget):
             self.model_group.addAction(action)
             action.triggered.connect(lambda checked=False, name=model_name: self.set_model(name))
         self.tray_menu.addSeparator()
+        self.autostart_action=self.tray_menu.addAction("Windows 시작 시 자동 실행")
+        self.autostart_action.setCheckable(True)
+        self.autostart_action.setChecked(bool(self.settings.get("autostart",self.autostart_enabled())))
+        self.autostart_action.toggled.connect(self.set_autostart)
+        self.set_autostart(self.autostart_action.isChecked())
         self.eye_tracking_action = self.tray_menu.addAction("아이트래킹 켜짐")
         self.eye_tracking_action.setCheckable(True)
-        self.eye_tracking_action.setChecked(True)
+        self.eye_tracking_action.setChecked(self.eye_tracking_enabled)
         self.eye_tracking_action.toggled.connect(self.set_eye_tracking)
         self.reload_action = self.tray_menu.addAction("새로고침")
         self.reload_action.triggered.connect(self.reload_model)
@@ -338,8 +366,40 @@ class TypingCat(QWidget):
         if model_name not in self.models or model_name == self.current_model:
             return
         self.current_model = model_name
+        self.settings["last_model"]=model_name
+        write_settings(self.settings)
         self.load_model(model_name)
         self.update()
+
+    def autostart_enabled(self):
+        if os.name!="nt":return False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                winreg.QueryValueEx(key,"TypingCat")
+                return True
+        except (OSError,ImportError):return False
+
+    def set_autostart(self, enabled):
+        self.settings["autostart"]=bool(enabled)
+        write_settings(self.settings)
+        if os.name!="nt":return
+        try:
+            import winreg
+            key_path=r"Software\Microsoft\Windows\CurrentVersion\Run"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key_path,0,winreg.KEY_SET_VALUE) as key:
+                if enabled:
+                    if getattr(sys,"frozen",False):
+                        command='"'+sys.executable+'"'
+                    else:
+                        command='"'+sys.executable+'" "'+os.path.abspath(sys.argv[0])+'"'
+                    winreg.SetValueEx(key,"TypingCat",0,winreg.REG_SZ,command)
+                else:
+                    try:winreg.DeleteValue(key,"TypingCat")
+                    except FileNotFoundError:pass
+        except OSError as exc:
+            self.autostart_action.blockSignals(True);self.autostart_action.setChecked(not enabled);self.autostart_action.blockSignals(False)
+            QMessageBox.warning(self,"자동 실행 설정 실패",str(exc))
 
     def reload_model(self):
         self.load_model(self.current_model)
@@ -356,6 +416,8 @@ class TypingCat(QWidget):
 
     def set_eye_tracking(self, enabled):
         self.eye_tracking_enabled = enabled
+        self.settings["eye_tracking"]=bool(enabled)
+        write_settings(self.settings)
         self.eye_tracking_action.setText("아이트래킹 켜짐" if enabled else "아이트래킹 꺼짐")
         self.update()
 

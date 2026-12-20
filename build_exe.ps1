@@ -1,26 +1,17 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
 
 py -3.15 -m pip install -r requirements.txt
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 
-$arguments = @(
-    '-3.15', '-m', 'PyInstaller',
-    '--noconfirm', '--clean', '--onefile', '--windowed',
-    '--name', 'TypingCat',
-    '--icon', 'assets\icons\icon.ico'
-)
-
-$modelDirs = Get-ChildItem (Join-Path $PSScriptRoot 'assets') -Directory -Filter 'model_*'
-foreach ($modelDir in $modelDirs) {
-    foreach ($file in Get-ChildItem $modelDir.FullName -File | Where-Object { $_.Extension -in '.png', '.json' }) {
-        $relativePath = $file.FullName.Substring($PSScriptRoot.Length + 1)
-        $destination = Split-Path $relativePath -Parent
-        $arguments += @('--add-data', "$relativePath;$destination")
-    }
-}
-$arguments += @('--add-data', 'assets\icons\model_01_tray.png;assets\icons')
-$arguments += 'main.py'
-py @arguments
+py -3.15 -m PyInstaller --noconfirm --clean --onedir --windowed `
+    --name TypingCat --icon assets\icons\icon.ico main.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
-Write-Host 'Built dist\TypingCat.exe'
 
+$appDirectory = Join-Path $PSScriptRoot 'dist\TypingCat'
+$assetsDestination = Join-Path $appDirectory 'assets'
+if (Test-Path -LiteralPath $assetsDestination) {
+    Remove-Item -LiteralPath $assetsDestination -Recurse -Force
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets') -Destination $assetsDestination -Recurse
+Write-Host 'Built dist\TypingCat\TypingCat.exe with editable dist\TypingCat\assets folder.'
