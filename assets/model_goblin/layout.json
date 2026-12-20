@@ -79,15 +79,21 @@
     "click_angle": -1
   },
   "canvas_size": [
-    390,
-    310
+    400,
+    300
   ],
   "canvas_position": [
     13,
     1
   ],
   "output_position": [
-    0,
+    10,
     0
+  ],
+  "accessory_1": [
+    -198.0,
+    165.0,
+    285.0,
+    278.0
   ]
 }
