@@ -428,7 +428,7 @@ class TypingCat(QWidget):
             p.translate(120-capture_x, -capture_y)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
             eye_gaze = self.gaze if self.eye_tracking_enabled else QPointF(0, 0)
-            idle = time.monotonic() - self.last_key_input >= 60
+            idle = time.monotonic() - self.last_key_input >= 10
             head_image = self.head_idle_image if idle and not self.head_idle_image.isNull() else self.head_image
             eyes_image = self.eyes_idle_image if idle and not self.eyes_idle_image.isNull() else self.eyes_image
             outline = QPen(QColor("#3b2b24"), 3)
