@@ -77,5 +77,17 @@
     ],
     "click_y": 1,
     "click_angle": -1
-  }
+  },
+  "canvas_size": [
+    390,
+    310
+  ],
+  "canvas_position": [
+    10,
+    -21
+  ],
+  "output_position": [
+    0,
+    0
+  ]
 }

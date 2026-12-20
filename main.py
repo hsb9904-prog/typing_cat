@@ -10,6 +10,7 @@ import time
 import math
 import os
 import json
+import re
 
 
 def assets_path(*parts):
@@ -36,6 +37,7 @@ class LayoutCanvas(QWidget):
 
 class LayoutEditor(QDialog):
     LAYERS = ["head", "eyes", "table", "keyboard", "mouse", "keyboard_hand", "mouse_hand"]
+    VIEWPORT = "화면 크기"
     def __init__(self, app):
         super().__init__(app)
         self.app = app
@@ -48,9 +50,16 @@ class LayoutEditor(QDialog):
         self.resize(1050, 760)
         root = QVBoxLayout(self)
         top = QHBoxLayout(); top.addWidget(QLabel("모델")); self.models = QComboBox(); self.models.addItems(app.models); top.addWidget(self.models)
-        top.addWidget(QLabel("레이어")); self.layers = QComboBox(); self.layers.addItems(self.LAYERS); top.addWidget(self.layers); root.addLayout(top)
+        top.addWidget(QLabel("레이어")); self.layers = QComboBox(); self.layers.addItems(self.LAYERS); top.addWidget(self.layers)
+        self.front_button=QPushButton("맨 앞으로"); self.back_button=QPushButton("맨 뒤로")
+        self.front_button.clicked.connect(lambda: self.move_layer(True)); self.back_button.clicked.connect(lambda: self.move_layer(False))
+        top.addWidget(self.back_button); top.addWidget(self.front_button); root.addLayout(top)
         self.canvas = LayoutCanvas(self); root.addWidget(self.canvas)
         self.drag = False; self.resize_drag = False
+        viewport_form=QFormLayout(); self.viewport_fields=[]
+        for label,lo,hi in (("촬영 기준 X",-4000,4000),("촬영 기준 Y",-4000,4000),("출력 위치 X",-4000,4000),("출력 위치 Y",-4000,4000),("화면 너비",100,1600),("화면 높이",100,1600)):
+            s=QDoubleSpinBox(); s.setRange(lo,hi); s.setDecimals(0); s.setSingleStep(10); s.valueChanged.connect(self.viewport_changed); self.viewport_fields.append(s); viewport_form.addRow(label,s)
+        root.addLayout(viewport_form)
         form = QFormLayout(); self.fields=[]
         for label in ("X", "Y", "너비", "높이"):
             s=QDoubleSpinBox(); s.setRange(-2000,2000); s.setDecimals(1); s.setSingleStep(.5); s.valueChanged.connect(self.fields_changed); self.fields.append(s); form.addRow(label,s)
@@ -86,13 +95,47 @@ class LayoutEditor(QDialog):
                 self.models.blockSignals(True); self.models.setCurrentText(self.loaded_model); self.models.blockSignals(False)
             return
         self.data=data; self.loaded_model=name
+        self.data.setdefault("canvas_size", [self.app.width(), self.app.height()])
+        self.data.setdefault("canvas_position", [0,0])
+        self.data.setdefault("output_position", [0,0])
+        for s,v in zip(self.viewport_fields,[*self.data["canvas_position"],*self.data["output_position"],*self.data["canvas_size"]]):s.blockSignals(True);s.setValue(v);s.blockSignals(False)
+        for accessory in self.app.find_accessories(name):
+            self.data.setdefault(accessory, [0, 0, 230, 230])
+        self.refresh_layers()
         self.layer_changed(self.layers.currentText())
+    def refresh_layers(self):
+        previous=self.layers.currentText()
+        keys=[self.VIEWPORT]+self.LAYERS+[k for k in self.data if k.startswith("accessory_")]
+        self.layers.blockSignals(True); self.layers.clear(); self.layers.addItems(keys)
+        if previous in keys:self.layers.setCurrentText(previous)
+        self.layers.blockSignals(False)
+    def move_layer(self, front):
+        key=self.layers.currentText()
+        if key not in self.data:return
+        order=self.data.setdefault("layer_order", self.LAYERS+[k for k in self.data if k.startswith("accessory_")])
+        order=[k for k in order if k in self.data and k!="layer_order"]
+        for k in self.data:
+            if (k in self.LAYERS or k.startswith("accessory_")) and k not in order:order.append(k)
+        if key in order:order.remove(key)
+        order.append(key) if front else order.insert(0,key)
+        self.data["layer_order"]=order
+        self.canvas.update()
+    def viewport_changed(self, _):
+        self.data["canvas_position"]=[int(s.value()) for s in self.viewport_fields[:2]]
+        self.data["output_position"]=[int(s.value()) for s in self.viewport_fields[2:4]]
+        self.data["canvas_size"]=[int(s.value()) for s in self.viewport_fields[4:6]]
+        self.canvas.update()
     def rect(self):
         v=self.data.get(self.layers.currentText())
         if v is None: return [0,0,0,0]
         return v["rect"] if isinstance(v,dict) else v
     def layer_changed(self, key):
         key = str(key)
+        if key == self.VIEWPORT:
+            self.pivot_box.setVisible(False)
+            x,y=self.data.get("canvas_position",[0,0]);ox,oy=self.data.get("output_position",[0,0]);w,h=self.data.get("canvas_size",[390,310])
+            for s,v in zip(self.fields,[x,y,w,h]):s.blockSignals(True);s.setValue(v);s.blockSignals(False)
+            self.canvas.update();return
         if key not in self.data:
             self.pivot_box.setVisible(False); self.canvas.update(); return
         for s,v in zip(self.fields,self.rect()): s.blockSignals(True); s.setValue(v); s.blockSignals(False)
@@ -103,6 +146,11 @@ class LayoutEditor(QDialog):
         self.canvas.update()
     def fields_changed(self, _):
         key=self.layers.currentText()
+        if key==self.VIEWPORT:
+            self.data["canvas_position"]=[int(self.fields[0].value()),int(self.fields[1].value())]
+            self.data["canvas_size"]=[int(self.fields[2].value()),int(self.fields[3].value())]
+            for s,v in zip(self.viewport_fields,[*self.data["canvas_position"],*self.data.get("output_position",[0,0]),*self.data["canvas_size"]]):s.blockSignals(True);s.setValue(v);s.blockSignals(False)
+            self.canvas.update();return
         if key not in self.data:return
         values=[round(s.value()*2)/2 for s in self.fields]; v=self.data[key]
         if isinstance(v,dict):v["rect"]=values
@@ -119,7 +167,7 @@ class LayoutEditor(QDialog):
         finally: p.end()
     def _paint_canvas(self,p):
         p.fillRect(self.canvas.rect(),QColor("#f5eee7")); p.translate(self.canvas.width()/2-120,35)
-        order=self.LAYERS
+        order=self.data.get("layer_order", self.LAYERS+[k for k in self.data if k.startswith("accessory_")])
         for key in order:
             pix=QPixmap(assets_path(self.models.currentText(),key+".png")); v=self.data.get(key)
             if not pix.isNull() and v:
@@ -128,18 +176,44 @@ class LayoutEditor(QDialog):
         if isinstance(config,dict) and "pivot" in config:
             x,y=config["pivot"]; p.setPen(QPen(QColor("#1677d2"),2)); p.drawLine(int(x-9),int(y),int(x+9),int(y)); p.drawLine(int(x),int(y-9),int(x),int(y+9)); p.drawEllipse(QPointF(x,y),4,4)
         r=QRectF(*self.rect()); p.setPen(QPen(QColor("#e24f36"),2)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawRect(r); p.fillRect(QRectF(r.right()-7,r.bottom()-7,14,14),QColor("#e24f36"))
+        cw,ch=self.data.get("canvas_size",[390,310]); vx,vy=self.data.get("canvas_position",[0,0])
+        viewport=QRectF(-120+vx,vy,cw,ch)
+        p.setPen(QPen(QColor("#1677d2"),2,Qt.PenStyle.DashLine)); p.drawRect(viewport)
+        p.fillRect(QRectF(viewport.right()-7,viewport.bottom()-7,14,14),QColor("#1677d2"))
     def mouse_press(self,e):
         key=self.layers.currentText()
-        if key not in self.data:return
-        config=self.data.get(key,{})
         origin=QPointF(self.canvas.width()/2-120,35)
+        cw,ch=self.data.get("canvas_size",[390,310]); vx,vy=self.data.get("canvas_position",[0,0]); viewport=QRectF(origin.x()-120+vx,origin.y()+vy,cw,ch)
+        if QRectF(viewport.right()-12,viewport.bottom()-12,24,24).contains(e.position()):
+            if key != self.VIEWPORT:return
+            ox,oy=self.data.get("output_position",[0,0])
+            self.viewport_drag=True; self.viewport_resize=True; self.drag=True; self.start=e.position(); self.start_values=[vx,vy,ox,oy,cw,ch]; return
+        if key==self.VIEWPORT and viewport.contains(e.position()):
+            ox,oy=self.data.get("output_position",[0,0])
+            self.viewport_drag=True; self.viewport_resize=False; self.drag=True; self.start=e.position(); self.start_values=[vx,vy,ox,oy,cw,ch]; return
+        self.viewport_drag=False
+        if key not in self.data:return
+        selected=self.data[key]; selected_rect=selected.get("rect") if isinstance(selected,dict) else selected
+        if not QRectF(origin.x()+selected_rect[0],origin.y()+selected_rect[1],selected_rect[2],selected_rect[3]).contains(e.position()):return
+        config=self.data.get(key,{})
         self.pivot_drag=isinstance(config,dict) and "pivot" in config and (e.position()-origin-QPointF(*config["pivot"])).manhattanLength()<12
         self.drag=True
         self.resize_drag=not self.pivot_drag and QRectF(self.rect()[0]+origin.x()+self.rect()[2]-14,self.rect()[1]+origin.y()+self.rect()[3]-14,28,28).contains(e.position())
         self.start=e.position(); self.start_values=list(config["pivot"] if self.pivot_drag else self.rect())
     def mouse_move(self,e):
-        if not self.drag or self.layers.currentText() not in self.data:return
+        if not self.drag:return
         d=e.position()-self.start; vals=self.start_values[:]
+        if getattr(self,"viewport_drag",False):
+            if self.viewport_resize:
+                vals=[self.start_values[0],self.start_values[1],self.start_values[2],self.start_values[3],max(100,round(self.start_values[4]+d.x())),max(100,round(self.start_values[5]+d.y()))]
+                self.data["canvas_size"]=vals[4:]
+            else:
+                vals=[round(self.start_values[0]+d.x()),round(self.start_values[1]+d.y()),*self.start_values[2:]]
+            self.data["canvas_position"]=vals[:2]
+            self.data["output_position"]=vals[2:4]
+            for s,v in zip(self.viewport_fields,vals):s.blockSignals(True);s.setValue(v);s.blockSignals(False)
+            self.canvas.update(); return
+        if self.layers.currentText() not in self.data:return
         if self.pivot_drag:
             vals[0]+=d.x(); vals[1]+=d.y()
             for s,v in zip(self.pivot_fields,vals):s.blockSignals(True);s.setValue(round(v*2)/2);s.blockSignals(False)
@@ -240,6 +314,12 @@ class TypingCat(QWidget):
         layout_path = assets_path(model_name, "layout.json")
         with open(layout_path, "r", encoding="utf-8-sig") as layout_file:
             self.layout = json.load(layout_file)
+        canvas_size = self.layout.get("canvas_size", [390, 310])
+        if len(canvas_size) == 2:
+            self.resize(max(100, int(canvas_size[0])), max(100, int(canvas_size[1])))
+        canvas_position = self.layout.get("output_position", [0, 0])
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.move(screen.width()-self.width()-20+int(canvas_position[0]),screen.height()-self.height()-30+int(canvas_position[1]))
         self.head_image = image("head.png")
         self.eyes_image = image("eyes.png")
         self.keyboard_hand_image = image("keyboard_hand.png")
@@ -258,6 +338,15 @@ class TypingCat(QWidget):
     def reload_model(self):
         self.load_model(self.current_model)
         self.update()
+
+    def find_accessories(self, model_name):
+        folder=assets_path(model_name)
+        if not os.path.isdir(folder):
+            folder=os.path.dirname(writable_assets_path(model_name,"layout.json"))
+        if not os.path.isdir(folder):return []
+        names=[os.path.splitext(n)[0] for n in os.listdir(folder)
+               if re.fullmatch(r"accessory_\d+\.png",n,re.IGNORECASE)]
+        return sorted(names,key=lambda n:int(n.split("_")[1]))
 
     def set_eye_tracking(self, enabled):
         self.eye_tracking_enabled = enabled
@@ -323,7 +412,8 @@ class TypingCat(QWidget):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             # Widen the drawable area to the left while preserving every layer's
             # existing screen position.
-            p.translate(120, 0)
+            capture_x,capture_y=self.layout.get("canvas_position",[0,0])
+            p.translate(120-capture_x, -capture_y)
             self.gaze = QPointF(self.gaze.x()*.72+self.target_gaze.x()*.28, self.gaze.y()*.72+self.target_gaze.y()*.28)
             eye_gaze = self.gaze if self.eye_tracking_enabled else QPointF(0, 0)
             outline = QPen(QColor("#3b2b24"), 3)
@@ -400,6 +490,16 @@ class TypingCat(QWidget):
                                     mouse_rect.width(), mouse_rect.height()),
                              self.mouse_hand_image, QRectF(self.mouse_hand_image.rect()))
                 p.restore()
+            # Accessories are optional PNG layers named accessory_1.png, accessory_2.png, etc.
+            accessory_names=self.find_accessories(self.current_model)
+            saved_order=self.layout.get("layer_order",[])
+            accessory_names.sort(key=lambda name:saved_order.index(name) if name in saved_order else len(saved_order)+int(name.split("_")[1]))
+            for accessory in accessory_names:
+                config=self.layout.get(accessory,[0,0,230,230])
+                rect=config["rect"] if isinstance(config,dict) else config
+                image=QPixmap(assets_path(self.current_model,accessory+".png"))
+                if image.isNull():image=QPixmap(writable_assets_path(self.current_model,accessory+".png"))
+                if not image.isNull():p.drawPixmap(QRectF(*rect),image,QRectF(image.rect()))
         finally:
             p.end()
     def draw_keyboard(self, p):
